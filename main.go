@@ -1,8 +1,8 @@
 package main
 
 import (
-	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"strconv"
@@ -11,26 +11,99 @@ import (
 
 func main() {
 	var align string
+	var args []string
 
-	flag.StringVar(&align, "align", "", "align the output (left, center, right, justify)")
-	flag.Parse()
+	startIndex := 1
 
-	args := flag.Args()
+	// Check if first argument is a valid flag
+	if len(os.Args) > 1 {
+		firstArg := os.Args[1]
 
+		// Handle all three cases for first argument
+		if smart, abdul := strings.CutPrefix(firstArg, "--align="); abdul {
+
+			value := smart
+
+			if value != "" {
+				// Valid flag with value
+				align = value
+				startIndex = 2
+			} else {
+				// Empty value: "--align=" treated as text
+				args = append(args, firstArg)
+				startIndex = 2
+			}
+		} else if firstArg == "--align" {
+			// "--align" treated as text
+			args = append(args, firstArg)
+			startIndex = 2
+		}
+
+	}
+
+	// Collect remaining arguments
+	for i := startIndex; i < len(os.Args); i++ {
+		arg := os.Args[i]
+
+		// Check if user put flag in wrong position
+		if ok, found := strings.CutPrefix(arg, "--align="); found {
+			value := ok
+
+			// Only error if it's a valid flag (has value)
+			if value != "" {
+				fmt.Println("Error: --align flag must be the first argument")
+				usage()
+				return
+			}
+		} else if arg == "--align" {
+			// Only error if it's NOT the first argument
+			fmt.Println("Error: --align flag must be the first argument")
+			usage()
+			return
+		}
+
+		args = append(args, arg)
+	}
+
+	// Must have at least TEXT
 	if len(args) == 0 {
-		fmt.Println("Usage: go run . [OPTION] [STRING] [BANNER] \n\nEX: go run . --align=center something standard")
+		usage()
 		return
 	}
 
-	// Check if user typed "--align left" (without =) by checking os.Args
-	if !strings.HasPrefix(os.Args[1], "--align=") && os.Args[1]!=args[0]{
-		fmt.Println("Usage: go run . [OPTION] [STRING] [BANNER] \n\nEX: go run . --align=center something standard")
+	//  Maximum 2 arguments (TEXT + BANNER)
+	if len(args) > 2 {
+		usage()
 		return
 	}
 
-	bannerFile := "standard.txt"
+	// Alignment value (if provided)
+	if align != "" {
+		validAligns := []string{"left", "right", "center", "justify"}
+		isValid := false
+		for _, v := range validAligns {
+			if align == v {
+				isValid = true
+				break
+			}
+		}
+		if !isValid {
+			fmt.Printf("Error: Invalid alignment '%s'\n", align)
+			fmt.Printf("Valid options: %s\n", strings.Join(validAligns, ", "))
+			return
+		}
+	}
+
+	// EXTRACT: TEXT required
 	input := args[0]
 
+	if strings.TrimSpace(input) == "" {
+		fmt.Println("Error: TEXT cannot be empty")
+		return
+	}
+
+	//  BANNER (optional, default to standard.txt)
+	bannerFile := "standard.txt"
 	if len(args) == 2 {
 		bannerFile = args[1]
 		if !strings.HasSuffix(bannerFile, ".txt") {
@@ -38,9 +111,11 @@ func main() {
 		}
 	}
 
+	// READ BANNER FILE
 	data, err := os.ReadFile(bannerFile)
 	if err != nil {
-		fmt.Println("Error reading file:", err)
+		log.Printf("File read error: %v", err)
+		fmt.Println("Available banners: standard.txt, shadow.txt, thinkertoy.txt")
 		return
 	}
 
@@ -51,6 +126,7 @@ func main() {
 
 	terminalWidth := getTerminalWidth()
 
+	// RENDER
 	var output string
 	for i, word := range line {
 		if word == "" && i == 0 {
@@ -61,10 +137,10 @@ func main() {
 			continue
 		}
 
-		// Validate characters first
+		// Validate characters
 		for _, ascii := range word {
 			if ascii < 32 || ascii > 126 {
-				fmt.Println("user input out of range")
+				fmt.Println("ASCII PRINTED CHARACTER OUT OF RANGE")
 				return
 			}
 		}
@@ -87,12 +163,9 @@ func main() {
 	fmt.Print(output)
 }
 
-// renderJustified splits the text into words, renders each word separately,
-// then distributes the remaining space evenly between the words
 func renderJustified(text string, bannerTwo []string, terminalWidth int) string {
 	words := strings.Fields(text)
 
-	// Single word can't be justified, just return it
 	if len(words) <= 1 {
 		var result string
 		for row := 1; row < 9; row++ {
@@ -105,7 +178,6 @@ func renderJustified(text string, bannerTwo []string, terminalWidth int) string 
 		return result
 	}
 
-	// Render each word into 8 rows of ASCII art
 	wordRows := make([][]string, len(words))
 	for w, word := range words {
 		wordRows[w] = make([]string, 8)
@@ -117,10 +189,8 @@ func renderJustified(text string, bannerTwo []string, terminalWidth int) string 
 		}
 	}
 
-	// Build each row with distributed spacing
-	var result string
-	for row := 0; row < 8; row++ {
-		// Calculate total width of all words for this row
+	var result strings.Builder
+	for row := range 8 {
 		totalWordWidth := 0
 		for w := range words {
 			totalWordWidth += len(wordRows[w][row])
@@ -129,41 +199,38 @@ func renderJustified(text string, bannerTwo []string, terminalWidth int) string 
 		remainingSpace := terminalWidth - totalWordWidth
 		gapCount := len(words) - 1
 
-		// If line is too long, just concatenate without extra spaces
 		if remainingSpace <= 0 {
 			for w := range words {
-				result += wordRows[w][row]
+				result.WriteString(wordRows[w][row])
 			}
-			result += "\n"
+			result.WriteString("\n")
 			continue
 		}
 
-		// Distribute spaces evenly between words
 		spacePerGap := remainingSpace / gapCount
 		extraSpaces := remainingSpace % gapCount
 
 		for w := range words {
-			result += wordRows[w][row]
+			result.WriteString(wordRows[w][row])
 			if w < len(words)-1 {
 				spaces := spacePerGap
 				if w < extraSpaces {
 					spaces++
 				}
-				result += strings.Repeat(" ", spaces)
+				result.WriteString(strings.Repeat(" ", spaces))
 			}
 		}
-		result += "\n"
+		result.WriteString("\n")
 	}
 
-	return result
+	return result.String()
 }
 
-// alignLine pads a single line for left, center, or right alignment
 func alignLine(line, align string, terminalWidth int) string {
 	lineWidth := len(line)
 	spacesNeeded := terminalWidth - lineWidth
 
-	if spacesNeeded <= 0 || align == "" || align == "left" {
+	if spacesNeeded <= 0 || align == "" {
 		return line
 	}
 
@@ -176,7 +243,6 @@ func alignLine(line, align string, terminalWidth int) string {
 	return line
 }
 
-// getTerminalWidth gets actual terminal width using tput
 func getTerminalWidth() int {
 	cmd := exec.Command("tput", "cols")
 	cmd.Stdin = os.Stdin
@@ -189,4 +255,10 @@ func getTerminalWidth() int {
 		return 80
 	}
 	return width
+}
+
+func usage() {
+	fmt.Println("Usage: go run . [OPTION] [STRING] [BANNER]")
+	fmt.Println()
+	fmt.Println("Example: go run . --align=right something standard")
 }
